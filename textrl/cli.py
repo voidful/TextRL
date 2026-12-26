@@ -82,6 +82,12 @@ def _validate_local_rows(dataset: Any, algo: str) -> None:
                     raise ValueError(f"row {number}: label must be true or false")
             elif not populated(row[key]):
                 raise ValueError(f"row {number}: expected non-empty {key}")
+        if "chosen" in fields and "rejected" in fields:
+            chosen, rejected = row["chosen"], row["rejected"]
+            if isinstance(chosen, str) and isinstance(rejected, str):
+                chosen, rejected = chosen.strip(), rejected.strip()
+            if chosen == rejected:
+                raise ValueError(f"row {number}: chosen and rejected must differ")
 
 
 def _training_dataset(spec: Any, algo: str, *, local_only: bool, config_dir: Path) -> Any:

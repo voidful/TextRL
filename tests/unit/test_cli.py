@@ -129,3 +129,21 @@ def test_local_rows_require_values_even_when_all_columns_exist(tmp_path, capsys,
     assert exc.value.code == 2
     err = capsys.readouterr().err
     assert "row 2" in err and field in err
+
+
+@pytest.mark.parametrize("algo", ["dpo", "reward_model"])
+@pytest.mark.parametrize("pair", [
+    ("四", " 四 "),
+    ([{"role": "assistant", "content": "yes"}], [{"role": "assistant", "content": "yes"}]),
+])
+def test_identical_pair_rejected_before_loading_model(tmp_path, capsys, algo, pair):
+    from textrl.cli import train_main
+
+    row = {"prompt": "2+2", "chosen": pair[0], "rejected": pair[1]}
+    args = _config(tmp_path, algo=algo, dataset={"list": [row]})
+    for flags in (["--check"], []):
+        with patch("textrl.models.load_model") as load, pytest.raises(SystemExit) as exc:
+            train_main(args + flags)
+        assert exc.value.code == 2
+        assert "row 1: chosen and rejected must differ" in capsys.readouterr().err
+        load.assert_not_called()
