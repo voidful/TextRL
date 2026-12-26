@@ -8,7 +8,7 @@
 
 algo: grpo
 output_dir: out/grpo
-learning_rate: 5e-6
+learning_rate: 5.0e-6
 num_generations: 4
 beta: 0.04
 per_device_train_batch_size: 2

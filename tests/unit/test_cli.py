@@ -22,3 +22,57 @@ def test_train_main_requires_config():
 
     with pytest.raises(SystemExit):
         train_main([])
+
+
+def _config(tmp_path, **overrides):
+    import yaml
+    config = dict(algo="dpo", model={"name": "unused"}, output_dir="out",
+                  dataset={"list": [{"prompt": "問", "chosen": "對", "rejected": "錯"}]})
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump({**config, **overrides}), encoding="utf-8")
+    return ["--config", str(path)]
+
+
+def test_local_check_does_not_load_model_or_import_user_reward(tmp_path, capsys):
+    from textrl.cli import train_main
+
+    args = _config(tmp_path, algo="grpo", reward="unavailable:score", dataset={"list": ["hello"]})
+    with patch("textrl.models.load_model") as load:
+        assert train_main(args + ["--check"]) == 0
+        load.assert_not_called()
+    assert "grpo: train=1 eval=0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("spec", [{"hub": "example/test"}, "module:data", {"jsonl": "https://example.org/a"}])
+def test_check_rejects_remote_or_executable_sources(tmp_path, spec):
+    from textrl.cli import train_main
+
+    with patch("textrl.cli._resolve_dataset") as resolve, pytest.raises(SystemExit) as exc:
+        train_main(_config(tmp_path, dataset=spec) + ["--check"])
+    assert exc.value.code == 2
+    resolve.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["dataset", "eval_dataset"])
+def test_broken_pair_is_rejected_before_normal_model_load(tmp_path, name, capsys):
+    from textrl.cli import train_main
+
+    with patch("textrl.models.load_model") as load, pytest.raises(SystemExit) as exc:
+        train_main(_config(tmp_path, **{name: {"list": [{"prompt": "p", "chosen": "c"}]}}))
+    assert exc.value.code == 2
+    assert "rejected" in capsys.readouterr().err
+    load.assert_not_called()
+
+
+def test_local_jsonl_check_and_normal_training_dispatch(tmp_path):
+    from textrl.cli import train_main
+
+    pairs = tmp_path / "pairs.jsonl"
+    pairs.write_text('{"prompt":"p","chosen":"c","rejected":"r"}\n')
+    args = _config(tmp_path, dataset={"jsonl": str(pairs)})
+    assert train_main(args + ["--check"]) == 0
+    with patch("textrl.models.load_model", return_value=(1, 2, 3)), \
+            patch("textrl.trainers.preference.PreferenceTrainer") as trainer:
+        assert train_main(args) == 0
+        assert len(trainer.call_args.kwargs["train_dataset"]) == 1
+        trainer.return_value.train.assert_called_once()

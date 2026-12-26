@@ -35,6 +35,26 @@ pip install 'textrl[quant,vllm,rewards]'   # kitchen sink
 
 ## Quickstart
 
+### Check local data before loading a model
+
+From the repository root after installation, run the included example with no model download.
+
+```bash
+python -m textrl.cli train --config example/grpo_config.yaml --check
+```
+
+Expect `grpo: train=4 eval=0`. Use an inline `list` or a local `jsonl` path for both datasets. The check validates required columns and non-empty splits. It does not import your reward, resolve Hub datasets, test model compatibility, or start training. For a preference run, try this small config with `textrl-train --config pair.yaml --check` after saving it as `pair.yaml`.
+
+```yaml
+algo: dpo
+output_dir: out/dpo
+model:
+  name: Qwen/Qwen2.5-0.5B
+dataset:
+  list:
+    - {prompt: "Two plus two?", chosen: "4", rejected: "5"}
+```
+
 ### GRPO with a callable reward
 
 ```python
@@ -181,7 +201,7 @@ When `peft` is set, `ref_model` is `None` — TRL disables adapters for the refe
 Launch via `accelerate`. TextRL adds no scaffolding of its own:
 
 ```bash
-accelerate launch -m textrl.cli train --config configs/grpo.yaml
+accelerate launch -m textrl.cli train --config example/grpo_config.yaml
 ```
 
 `TextRLConfig.distributed={"strategy": "deepspeed", "zero_stage": 3}` is forwarded to TRL via the `extra` field.
@@ -211,7 +231,7 @@ Example YAML:
 ```yaml
 algo: grpo
 output_dir: out/grpo
-learning_rate: 5e-6
+learning_rate: 5.0e-6
 num_train_epochs: 1
 num_generations: 8
 beta: 0.04

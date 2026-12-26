@@ -13,8 +13,14 @@ from textrl.config import ONLINE_ALGOS, PREFERENCE_ALGOS, TextRLConfig
 
 def _load_yaml(path: str) -> dict[str, Any]:
     import yaml
-    text = Path(path).read_text()
-    return yaml.safe_load(text)
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        config = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid YAML in {path}: {exc}") from exc
+    if not isinstance(config, dict):
+        raise ValueError(f"{path} must contain a YAML mapping")
+    return config
 
 
 def _import_symbol(ref: str) -> Any:
@@ -49,18 +55,72 @@ def _resolve_dataset(spec: str | dict | Any) -> Any:
     return spec
 
 
+def _training_dataset(spec: Any, algo: str, *, local_only: bool) -> Any:
+    from textrl.data import (
+        validate_kto_dataset, validate_preference_dataset,
+        validate_prompt_dataset, validate_reward_model_dataset,
+    )
+
+    if isinstance(spec, dict):
+        sources = spec.keys() & {"list", "jsonl", "hub"}
+        if len(sources) != 1:
+            raise ValueError("choose exactly one source: list, jsonl or hub")
+        if "list" in spec and not isinstance(spec["list"], list):
+            raise ValueError("list must contain a YAML sequence")
+    if local_only:
+        if not isinstance(spec, dict) or "hub" in spec:
+            raise ValueError("--check accepts only an inline list or a local jsonl file")
+        if "jsonl" in spec and not Path(spec["jsonl"]).is_file():
+            raise ValueError("expected an existing local jsonl file")
+    dataset = _resolve_dataset(spec)
+    if algo in ONLINE_ALGOS:
+        validate = validate_prompt_dataset
+    elif algo == "kto":
+        validate = validate_kto_dataset
+    elif algo == "reward_model":
+        validate = validate_reward_model_dataset
+    else:
+        validate = validate_preference_dataset
+    validate(dataset)
+    if not len(dataset):
+        raise ValueError("the dataset is empty")
+    return dataset
+
+
 def train_main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser("textrl-train")
     ap.add_argument("--config", required=True, help="YAML config path")
+    ap.add_argument("--check", action="store_true",
+                    help="Check YAML and local dataset columns without loading weights or running user code")
     args = ap.parse_args(argv)
 
-    raw = _load_yaml(args.config)
-    model_spec = raw.pop("model", {})
-    dataset_spec = raw.pop("dataset", None)
-    reward_spec = raw.pop("reward", None)
-    ref_dataset_spec = raw.pop("eval_dataset", None)
+    try:
+        raw = _load_yaml(args.config)
+        model_spec = raw.pop("model", {})
+        dataset_spec = raw.pop("dataset", None)
+        reward_spec = raw.pop("reward", None)
+        ref_dataset_spec = raw.pop("eval_dataset", None)
+        cfg = TextRLConfig.from_dict(raw)
+        if not isinstance(model_spec, dict) or not str(model_spec.get("name") or "").strip():
+            ap.error("provide model.name in the YAML config")
+        if dataset_spec is None:
+            ap.error("provide a dataset in the YAML config")
+        if cfg.algo in ONLINE_ALGOS and not reward_spec:
+            ap.error(f"{cfg.algo} requires a reward (module:attr)")
+        train_dataset = _training_dataset(dataset_spec, cfg.algo, local_only=args.check)
+        eval_dataset = None
+        if ref_dataset_spec is not None:
+            try:
+                eval_dataset = _training_dataset(ref_dataset_spec, cfg.algo, local_only=args.check)
+            except (OSError, TypeError, ValueError) as exc:
+                ap.error(f"eval_dataset: {exc}")
+    except (OSError, TypeError, ValueError) as exc:
+        ap.error(str(exc))
 
-    cfg = TextRLConfig.from_dict(raw)
+    if args.check:
+        print(f"{cfg.algo}: train={len(train_dataset)} eval={len(eval_dataset) if eval_dataset is not None else 0}")
+        print("Local dataset columns OK. Model and reward were not loaded or tested.")
+        return 0
 
     from textrl.config import PREFERENCE_PAIRWISE_ALGOS
     from textrl.models import load_model
@@ -75,9 +135,6 @@ def train_main(argv: list[str] | None = None) -> int:
         load_ref=needs_ref,
         **model_spec,
     )
-
-    train_dataset = _resolve_dataset(dataset_spec) if dataset_spec else None
-    eval_dataset = _resolve_dataset(ref_dataset_spec) if ref_dataset_spec else None
 
     reward = None
     if reward_spec is not None:
@@ -213,4 +270,6 @@ def _deprecated_dump(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    sys.exit(train_main())
+    # Also support the documented accelerate launch -m textrl.cli train form.
+    argv = sys.argv[1:]
+    sys.exit(train_main(argv[1:] if argv[:1] == ["train"] else argv))
