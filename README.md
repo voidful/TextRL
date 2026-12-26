@@ -43,7 +43,9 @@ From the repository root after installation, run the included example with no mo
 python -m textrl.cli train --config example/grpo_config.yaml --check
 ```
 
-Expect `grpo: train=4 eval=0`. Use an inline `list` or a local `jsonl` path for both datasets. The check validates required columns and non-empty splits. It does not import your reward, resolve Hub datasets, test model compatibility, or start training. For a preference run, try this small config with `textrl-train --config pair.yaml --check` after saving it as `pair.yaml`.
+Expect `grpo: train=4 eval=0`. Use an inline `list` or a local `jsonl` path for both datasets. For local data, both the check and training validate non-empty splits, required columns and each row's required values before loading a model. Message lists must be non-empty. Message contents and alignment are not checked. KTO labels must be booleans. A missing second answer gives `row 2: expected non-empty rejected` (one-based dataset row). A relative JSONL path is looked up in the working directory first, then beside the YAML file. Use an absolute path to disambiguate.
+
+The check does not import your reward, resolve Hub datasets, test model compatibility, or start training. For a preference run, try this small config with `textrl-train --config pair.yaml --check` after saving it as `pair.yaml`.
 
 ```yaml
 algo: dpo

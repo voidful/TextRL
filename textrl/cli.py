@@ -55,23 +55,60 @@ def _resolve_dataset(spec: str | dict | Any) -> Any:
     return spec
 
 
-def _training_dataset(spec: Any, algo: str, *, local_only: bool) -> Any:
+def _validate_local_rows(dataset: Any, algo: str) -> None:
+    """Check required values after Arrow has filled missing fields with nulls."""
+    if algo in ONLINE_ALGOS:
+        fields = ("prompt", "messages")
+    elif algo == "kto":
+        fields = ("prompt", "completion", "label")
+    elif algo == "reward_model":
+        fields = ("chosen", "rejected")
+    else:
+        fields = ("prompt", "chosen", "rejected")
+
+    def populated(value: Any) -> bool:
+        return bool(value.strip()) if isinstance(value, str) else isinstance(value, list) and bool(value)
+
+    # Avoid decoding unrelated columns such as images in reward-function inputs.
+    columns = [key for key in fields if key in dataset.column_names]
+    for number, row in enumerate(dataset.select_columns(columns), start=1):
+        if algo in ONLINE_ALGOS:
+            if not any(populated(row[key]) for key in columns):
+                raise ValueError(f"row {number}: expected a non-empty prompt or messages")
+            continue
+        for key in fields:
+            if key == "label":
+                if not isinstance(row[key], bool):
+                    raise ValueError(f"row {number}: label must be true or false")
+            elif not populated(row[key]):
+                raise ValueError(f"row {number}: expected non-empty {key}")
+
+
+def _training_dataset(spec: Any, algo: str, *, local_only: bool, config_dir: Path) -> Any:
     from textrl.data import (
         validate_kto_dataset, validate_preference_dataset,
         validate_prompt_dataset, validate_reward_model_dataset,
     )
 
+    local = False
     if isinstance(spec, dict):
         sources = spec.keys() & {"list", "jsonl", "hub"}
         if len(sources) != 1:
             raise ValueError("choose exactly one source: list, jsonl or hub")
         if "list" in spec and not isinstance(spec["list"], list):
             raise ValueError("list must contain a YAML sequence")
-    if local_only:
-        if not isinstance(spec, dict) or "hub" in spec:
-            raise ValueError("--check accepts only an inline list or a local jsonl file")
-        if "jsonl" in spec and not Path(spec["jsonl"]).is_file():
-            raise ValueError("expected an existing local jsonl file")
+        local = "list" in spec
+        if "jsonl" in spec:
+            path = Path(spec["jsonl"])
+            # Preserve existing working-directory paths before trying the config directory.
+            if not path.is_absolute() and not path.is_file() and (config_dir / path).is_file():
+                path = config_dir / path
+                spec = {**spec, "jsonl": str(path)}
+            local = path.is_file()
+            if local_only and not local:
+                raise ValueError("expected an existing local jsonl file (working or config directory)")
+    if local_only and not local:
+        raise ValueError("--check accepts only an inline list or a local jsonl file")
     dataset = _resolve_dataset(spec)
     if algo in ONLINE_ALGOS:
         validate = validate_prompt_dataset
@@ -84,6 +121,8 @@ def _training_dataset(spec: Any, algo: str, *, local_only: bool) -> Any:
     validate(dataset)
     if not len(dataset):
         raise ValueError("the dataset is empty")
+    if local:
+        _validate_local_rows(dataset, algo)
     return dataset
 
 
@@ -91,7 +130,7 @@ def train_main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser("textrl-train")
     ap.add_argument("--config", required=True, help="YAML config path")
     ap.add_argument("--check", action="store_true",
-                    help="Check YAML and local dataset columns without loading weights or running user code")
+                    help="Check YAML and required local dataset fields without loading weights or running user code")
     args = ap.parse_args(argv)
 
     try:
@@ -107,11 +146,14 @@ def train_main(argv: list[str] | None = None) -> int:
             ap.error("provide a dataset in the YAML config")
         if cfg.algo in ONLINE_ALGOS and not reward_spec:
             ap.error(f"{cfg.algo} requires a reward (module:attr)")
-        train_dataset = _training_dataset(dataset_spec, cfg.algo, local_only=args.check)
+        config_dir = Path(args.config).parent
+        train_dataset = _training_dataset(dataset_spec, cfg.algo, local_only=args.check, config_dir=config_dir)
         eval_dataset = None
         if ref_dataset_spec is not None:
             try:
-                eval_dataset = _training_dataset(ref_dataset_spec, cfg.algo, local_only=args.check)
+                eval_dataset = _training_dataset(
+                    ref_dataset_spec, cfg.algo, local_only=args.check, config_dir=config_dir
+                )
             except (OSError, TypeError, ValueError) as exc:
                 ap.error(f"eval_dataset: {exc}")
     except (OSError, TypeError, ValueError) as exc:
@@ -119,7 +161,7 @@ def train_main(argv: list[str] | None = None) -> int:
 
     if args.check:
         print(f"{cfg.algo}: train={len(train_dataset)} eval={len(eval_dataset) if eval_dataset is not None else 0}")
-        print("Local dataset columns OK. Model and reward were not loaded or tested.")
+        print("Required local dataset fields OK. Model and reward were not loaded or tested.")
         return 0
 
     from textrl.config import PREFERENCE_PAIRWISE_ALGOS

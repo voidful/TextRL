@@ -76,3 +76,56 @@ def test_local_jsonl_check_and_normal_training_dispatch(tmp_path):
         assert train_main(args) == 0
         assert len(trainer.call_args.kwargs["train_dataset"]) == 1
         trainer.return_value.train.assert_called_once()
+
+
+@pytest.mark.parametrize("name", ["dataset", "eval_dataset"])
+@pytest.mark.parametrize("check", [True, False])
+def test_incomplete_second_jsonl_row_fails_before_loading(tmp_path, capsys, name, check):
+    from textrl.cli import train_main
+
+    (tmp_path / "pairs.jsonl").write_text(
+        '{"prompt":"p","chosen":"c","rejected":"r"}\n'
+        '{"prompt":"q","chosen":"c"}\n', encoding="utf-8"
+    )
+    args = _config(tmp_path, **{name: {"jsonl": "pairs.jsonl"}})
+    with patch("textrl.models.load_model") as load, pytest.raises(SystemExit) as exc:
+        train_main(args + (["--check"] if check else []))
+    assert exc.value.code == 2
+    load.assert_not_called()
+    err = capsys.readouterr().err
+    assert "row 2" in err and "rejected" in err
+    if name == "eval_dataset":
+        assert "eval_dataset" in err
+
+
+def test_working_directory_still_takes_priority(tmp_path, monkeypatch, capsys):
+    from textrl.cli import train_main
+
+    cwd = tmp_path / "run"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    (tmp_path / "pairs.jsonl").write_text('{"prompt":"q","chosen":"c"}\n')
+    (cwd / "pairs.jsonl").write_text('{"prompt":"p","chosen":"c","rejected":"r"}\n')
+    assert train_main(_config(tmp_path, dataset={"jsonl": "pairs.jsonl"}) + ["--check"]) == 0
+    assert "train=1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("algo,valid,invalid,field", [
+    ("grpo", "hello", "   ", "prompt"),
+    ("grpo", {"messages": [{"role": "user", "content": "a"}]}, {"messages": []}, "messages"),
+    ("kto", {"prompt": "p", "completion": "c", "label": False}, {"prompt": "p", "completion": "c"}, "label"),
+    ("reward_model", {"chosen": "a", "rejected": "r"}, {"chosen": "a", "rejected": " "}, "rejected"),
+])
+def test_local_rows_require_values_even_when_all_columns_exist(tmp_path, capsys, algo, valid, invalid, field):
+    from textrl.cli import train_main
+
+    def check(rows):
+        return train_main(_config(tmp_path, algo=algo, reward="unused:score",
+                                  dataset={"list": rows}) + ["--check"])
+
+    assert check([valid]) == 0
+    with pytest.raises(SystemExit) as exc:
+        check([valid, invalid])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "row 2" in err and field in err
