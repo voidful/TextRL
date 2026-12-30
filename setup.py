@@ -39,6 +39,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'textrl=textrl.cli:main',
             'textrl-train=textrl.cli:train_main',
             'textrl-merge=textrl.cli:merge_main',
             'textrl-eval=textrl.cli:eval_main',
