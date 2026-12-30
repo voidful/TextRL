@@ -13,6 +13,8 @@ TextRL is a thin, opinionated layer on top of [HuggingFace TRL](https://github.c
 
 > **v1.0 breaking change.** The legacy PFRL/gym API (`TextRLEnv`, `TextRLActor`, `train_agent_with_evaluation`) is gone. See [docs/migration.md](docs/migration.md).
 
+[Examples](example) · [Documentation](docs) · [Package setup](setup.py) · [Tests](tests)
+
 ## Supported algorithms
 
 | Family | Algorithms | TRL trainer |
