@@ -1,4 +1,4 @@
-"""CLI entry points: ``textrl-train``, ``textrl-merge``, ``textrl-eval``, ``textrl-dump`` (deprecated)."""
+"""CLI entry points: ``textrl`` (unified dispatcher), ``textrl-train``, ``textrl-merge``, ``textrl-eval``, ``textrl-dump`` (deprecated)."""
 from __future__ import annotations
 
 import argparse
@@ -317,7 +317,37 @@ def _deprecated_dump(argv: list[str] | None = None) -> int:
     )
 
 
+def main(argv: list[str] | None = None) -> int:
+    """Unified ``textrl`` entry point.
+
+    Dispatches ``textrl <subcommand> ...`` to the matching handler with the
+    subcommand removed. Any other first argument (e.g. ``--config cfg.yaml``)
+    is forwarded to ``train_main`` unchanged, preserving the historical bare
+    invocation ``python -m textrl.cli --config cfg.yaml``.
+    """
+    args = sys.argv[1:] if argv is None else list(argv)
+    if not args:
+        print(
+            "usage: textrl {train,merge,eval,dump} [options]\n"
+            "  train  fine-tune from a YAML config (see textrl-train --help)\n"
+            "  merge  merge a trained adapter into its base model (see textrl-merge --help)\n"
+            "  eval   generate and score completions (see textrl-eval --help)\n"
+            "  dump   deprecated alias for merge (see textrl-dump --help)",
+            file=sys.stderr,
+        )
+        return 2
+    handlers = {
+        "train": train_main,
+        "merge": merge_main,
+        "eval": eval_main,
+        "dump": _deprecated_dump,
+    }
+    handler = handlers.get(args[0])
+    if handler is None:
+        return train_main(args)
+    return handler(args[1:])
+
+
 if __name__ == "__main__":  # pragma: no cover
     # Also support the documented accelerate launch -m textrl.cli train form.
-    argv = sys.argv[1:]
-    sys.exit(train_main(argv[1:] if argv[:1] == ["train"] else argv))
+    sys.exit(main())
